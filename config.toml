@@ -1,0 +1,12 @@
+[alfred]
+broker_url = "mqtt://127.0.0.1:1883"
+
+[stt]
+# Every value must be quoted, numbers included
+stt_model = "models/en-es-it-pt.tzf.gz"
+vad_model = "models/silero_vad.onnx.gz"
+# One of the languages of stt_model; if empty it is detected from the audio using lid_model, but the detection
+# is unreliable on clips of few words: set it if you always speak the same language
+stt_language = "it"
+lid_model = "models/tinylid.bin.gz"
+# threads = "4"             # default: number of cores, at most 4
