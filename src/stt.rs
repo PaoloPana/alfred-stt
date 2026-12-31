@@ -75,7 +75,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
     log::info!("STT ready");
 
     loop {
-        let (topic, message) = module.receive().await?;
+        let received = if let Some(timeout) = audio_streams.next_timeout() {
+            // a message already received wins over an expired timeout
+            tokio::time::timeout_at(timeout.into(), module.receive()).await.ok()
+        } else {
+            Some(module.receive().await)
+        };
+        let Some(received) = received else {
+            if let Err(err) = audio_streams.drop_lost_streams(&mut module).await {
+                log::error!("Unable to notify the end of the lost audio streams: {err}");
+            }
+            continue;
+        };
+        let (topic, message) = received?;
         if topic == STT_TOPIC {
             let result = if message.message_type == MessageType::StreamAudio {
                 audio_streams.manage_chunk(&mut module, &message).await

@@ -19,6 +19,8 @@ The text is sent in `StreamText` chunks with the same `stream_id` of the audio, 
 
 At the end of the audio the event `event.stt.transcribed` carries the whole text, in a `Text` message.
 
+A stream without new chunks for 30 seconds is considered lost: it is dropped, and only `event.stt.stt_ended` is sent.
+
 Without `stt_language` the language is detected on the whole audio, so all the text arrives at the end.
 
 ## Usage

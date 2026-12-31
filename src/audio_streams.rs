@@ -40,7 +40,6 @@ impl<'m> AudioStreams<'m> {
         let mut stream = if let Some(stream) = self.streams.remove(id) {
             stream
         } else {
-            self.drop_lost_streams();
             if message.payload.is_empty() {
                 log::debug!("Ignoring empty chunk of the unknown stream {id}");
                 return Ok(());
@@ -58,14 +57,25 @@ impl<'m> AudioStreams<'m> {
         result
     }
 
-    fn drop_lost_streams(&mut self) {
-        self.streams.retain(|id, stream| {
-            let is_alive = stream.last_chunk.elapsed() < STREAM_TIMEOUT;
-            if !is_alive {
-                log::warn!("Dropping the audio stream {id}: it never ended");
-            }
-            is_alive
-        });
+    /// When the first of the open streams will be lost, `None` if there are no streams.
+    pub fn next_timeout(&self) -> Option<Instant> {
+        self.streams.values().map(|stream| stream.last_chunk + STREAM_TIMEOUT).min()
+    }
+
+    /// Drops the lost streams, notifying the end of their transcription. It must be called only when there are no
+    /// messages to manage: the chunks of a stream may be waiting behind a long transcription.
+    #[allow(clippy::future_not_send)]
+    pub async fn drop_lost_streams(&mut self, module: &mut AlfredModule) -> Result<(), Box<dyn Error>> {
+        let lost_streams: Vec<String> = self.streams.iter()
+            .filter(|(_, stream)| stream.last_chunk.elapsed() >= STREAM_TIMEOUT)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in lost_streams {
+            log::warn!("Dropping the audio stream {id}: it never ended");
+            self.streams.remove(&id);
+            module.send_event(MODULE_NAME, STT_ENDED_EVENT, &Message::default()).await?;
+        }
+        Ok(())
     }
 }
 
