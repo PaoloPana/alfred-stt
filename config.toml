@@ -9,4 +9,6 @@ vad_model = "models/silero_vad.onnx.gz"
 # is unreliable on clips of few words: set it if you always speak the same language
 stt_language = "it"
 lid_model = "models/tinylid.bin.gz"
+# Topic of the audio streamed by alfred-mic, transcribed while the user speaks; if empty the streams are ignored
+stream_topic = "event.mic.user_recorded"
 # threads = "4"             # default: number of cores, at most 4

@@ -1,3 +1,4 @@
+mod audio_streams;
 mod tiny_asr;
 
 use std::error::Error;
@@ -7,6 +8,7 @@ use std::thread;
 use alfred_core::{log, tokio, AlfredModule};
 use alfred_core::config::Config;
 use alfred_core::message::{Message, MessageType};
+use audio_streams::AudioStreams;
 use tiny_asr::stt::STT;
 
 const MODULE_NAME: &str = "stt";
@@ -68,17 +70,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut module = AlfredModule::new(MODULE_NAME, env!("CARGO_PKG_VERSION")).await?;
     log::debug!("Loading STT...");
     let stt = get_stt(&module.config)?;
+    let mut audio_streams = AudioStreams::new(&stt);
     module.listen(STT_TOPIC).await?;
+    let stream_topic = get_value(&module.config, "stream_topic");
+    if let Some(stream_topic) = &stream_topic {
+        module.listen(stream_topic).await?;
+    }
     log::info!("STT ready");
 
     loop {
         let (topic, message) = module.receive().await?;
-        log::debug!("{topic}: {message:?}");
-        if topic == STT_TOPIC {
-            // a wrong message (e.g. an unreadable audio file) must not stop the module
-            if let Err(err) = manage_message(&mut module, &stt, &message).await {
-                log::error!("Unable to manage the message {}: {err}", message.id);
-            }
+        // a wrong message (e.g. an unreadable audio file) must not stop the module
+        let result = if topic == STT_TOPIC {
+            log::debug!("{topic}: {message:?}");
+            manage_message(&mut module, &stt, &message).await
+        } else if stream_topic.as_ref() == Some(&topic) && message.message_type == MessageType::StreamAudio {
+            audio_streams.manage_chunk(&mut module, &message).await
+        } else {
+            Ok(())
+        };
+        if let Err(err) = result {
+            log::error!("Unable to manage the message {}: {err}", message.id);
         }
     }
 }

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use alfred_core::log;
 use flate2::read::GzDecoder;
+use super::stream::{new_session, SpeechStream};
 use tinyasr::{lid, Files, Models, Transcription, Word, DEFAULT_BEAM, SAMPLE_RATE};
 
 pub struct STT {
@@ -41,15 +42,28 @@ impl STT {
 
     /// Returns the text spoken in the audio file, empty if there is no speech.
     pub fn convert(&self, filename: &str) -> Result<String, Box<dyn Error>> {
-        let samples = read_audio(filename)?;
-        let Some(language) = self.get_language(&samples) else {
-            log::debug!("No speech found in {filename}");
+        self.transcribe(&read_audio(filename)?)
+    }
+
+    /// Starts the transcription of an audio received a chunk at a time.
+    pub fn stream(&self) -> Result<SpeechStream<'_>, Box<dyn Error>> {
+        let session = self.language.as_deref()
+            .map(|language| new_session(&self.models, language))
+            .transpose()?;
+        Ok(SpeechStream::new(self, session))
+    }
+
+    pub(super) fn transcribe(&self, samples: &[f32]) -> Result<String, Box<dyn Error>> {
+        let Some(language) = self.get_language(samples) else {
+            log::debug!("No speech found");
             return Ok(String::new());
         };
         let mut transcription = Transcription::new(&self.models, &language, DEFAULT_BEAM)?;
-        transcription.push(&samples);
+        transcription.push(samples);
         transcription.finish();
-        Ok(join_words(transcription.flatten()))
+        let mut text = String::new();
+        append_words(&mut text, transcription.flatten());
+        Ok(text)
     }
 }
 
@@ -95,19 +109,18 @@ fn to_samples(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-fn join_words(words: impl Iterator<Item = Word>) -> String {
-    words.fold(String::new(), |mut text, word| {
+pub(super) fn append_words(text: &mut String, words: impl IntoIterator<Item = Word>) {
+    for word in words {
         if !text.is_empty() && !word.join {
             text.push(' ');
         }
         text.push_str(&word.text);
-        text
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{join_words, to_samples, Word};
+    use super::{append_words, to_samples, Word};
 
     fn word(text: &str, join: bool) -> Word {
         Word { text: text.to_string(), start: 0.0, end: 0.0, join }
@@ -115,9 +128,13 @@ mod tests {
 
     #[test]
     fn words_are_separated_by_spaces_unless_joined() {
-        let words = [word("Ciao", false), word("Alfred", false), word("!", true)];
-        assert_eq!(join_words(words.into_iter()), "Ciao Alfred!");
-        assert_eq!(join_words(std::iter::empty()), "");
+        let mut text = String::new();
+        append_words(&mut text, []);
+        assert_eq!(text, "");
+        append_words(&mut text, [word("Ciao", false), word("Alfred", false), word("!", true)]);
+        assert_eq!(text, "Ciao Alfred!");
+        append_words(&mut text, [word("Accendi", false)]);
+        assert_eq!(text, "Ciao Alfred! Accendi");
     }
 
     #[test]
