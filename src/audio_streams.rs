@@ -86,6 +86,13 @@ impl AudioStream<'_> {
         self.last_chunk = Instant::now();
 
         if !text.is_empty() || message.is_final {
+            // the reply is optional: the text is also available through the events
+            if !message.response_topics.is_empty() {
+                let (response_topic, reply) = message.reply_chunk(
+                    text.clone(), MessageType::StreamText, message.is_final, id.clone(), self.next_text_sequence
+                )?;
+                module.send(&response_topic, &reply).await?;
+            }
             let chunk = Message {
                 payload: text.into(),
                 message_type: MessageType::StreamText,

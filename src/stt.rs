@@ -72,25 +72,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let stt = get_stt(&module.config)?;
     let mut audio_streams = AudioStreams::new(&stt);
     module.listen(STT_TOPIC).await?;
-    let stream_topic = get_value(&module.config, "stream_topic");
-    if let Some(stream_topic) = &stream_topic {
-        module.listen(stream_topic).await?;
-    }
     log::info!("STT ready");
 
     loop {
         let (topic, message) = module.receive().await?;
-        // a wrong message (e.g. an unreadable audio file) must not stop the module
-        let result = if topic == STT_TOPIC {
-            log::debug!("{topic}: {message:?}");
-            manage_message(&mut module, &stt, &message).await
-        } else if stream_topic.as_ref() == Some(&topic) && message.message_type == MessageType::StreamAudio {
-            audio_streams.manage_chunk(&mut module, &message).await
-        } else {
-            Ok(())
-        };
-        if let Err(err) = result {
-            log::error!("Unable to manage the message {}: {err}", message.id);
+        if topic == STT_TOPIC {
+            let result = if message.message_type == MessageType::StreamAudio {
+                audio_streams.manage_chunk(&mut module, &message).await
+            } else {
+                log::debug!("{topic}: {message:?}");
+                manage_message(&mut module, &stt, &message).await
+            };
+            // a wrong message (e.g. an unreadable audio file) must not stop the module
+            if let Err(err) = result {
+                log::error!("Unable to manage the message {}: {err}", message.id);
+            }
         }
     }
 }
