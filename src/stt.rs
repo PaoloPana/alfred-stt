@@ -9,7 +9,7 @@ use alfred_core::{log, tokio, AlfredModule};
 use alfred_core::config::Config;
 use alfred_core::message::{Message, MessageType};
 use audio_streams::AudioStreams;
-use tiny_asr::stt::STT;
+use tiny_asr::stt::Stt;
 
 const MODULE_NAME: &str = "stt";
 const STT_TOPIC: &str = "stt";
@@ -32,7 +32,7 @@ fn get_threads(config: &Config) -> Result<usize, Box<dyn Error>> {
     )
 }
 
-fn get_stt(config: &Config) -> Result<STT, Box<dyn Error>> {
+fn get_stt(config: &Config) -> Result<Stt, Box<dyn Error>> {
     let stt_model = get_value(config, "stt_model").unwrap_or_else(|| DEFAULT_STT_MODEL.to_string());
     let vad_model = get_value(config, "vad_model").unwrap_or_else(|| DEFAULT_VAD_MODEL.to_string());
     let threads = get_threads(config)?;
@@ -40,20 +40,20 @@ fn get_stt(config: &Config) -> Result<STT, Box<dyn Error>> {
     // the language is detected only if it is not configured
     let lid_model = language.is_none()
         .then(|| get_value(config, "lid_model").unwrap_or_else(|| DEFAULT_LID_MODEL.to_string()));
-    STT::new(Path::new(&stt_model), Path::new(&vad_model), lid_model.as_deref().map(Path::new), language, threads)
+    Stt::new(Path::new(&stt_model), Path::new(&vad_model), lid_model.as_deref().map(Path::new), language, threads)
 }
 
 /// Transcribes the audio file of the message, notifying the start and the end of the operation.
-async fn transcribe(module: &mut AlfredModule, stt: &STT, message: &Message) -> Result<String, Box<dyn Error>> {
+async fn transcribe(module: &mut AlfredModule, stt: &Stt, message: &Message) -> Result<String, Box<dyn Error>> {
     let filename = message.text()?;
     module.send_event(MODULE_NAME, STT_STARTED_EVENT, &Message::default()).await?;
     // CPU bound: block_in_place keeps the connection to the broker alive meanwhile
-    let result = tokio::task::block_in_place(|| stt.convert(filename));
+    let result = tokio::task::block_in_place(|| stt.convert(filename)).map_err(|err| err.to_string());
     module.send_event(MODULE_NAME, STT_ENDED_EVENT, &Message::default()).await?;
-    result
+    result.map_err(Into::into)
 }
 
-async fn manage_message(module: &mut AlfredModule, stt: &STT, message: &Message) -> Result<(), Box<dyn Error>> {
+async fn manage_message(module: &mut AlfredModule, stt: &Stt, message: &Message) -> Result<(), Box<dyn Error>> {
     let (response_topic, response) = if message.message_type == MessageType::Audio {
         let response_text = transcribe(module, stt, message).await?;
         message.reply(response_text, MessageType::Text)?

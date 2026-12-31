@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use alfred_core::{log, tokio, AlfredModule};
 use alfred_core::message::{Message, MessageType};
 use crate::tiny_asr::stream::SpeechStream;
-use crate::tiny_asr::stt::STT;
+use crate::tiny_asr::stt::Stt;
 use crate::{MODULE_NAME, STT_ENDED_EVENT, STT_STARTED_EVENT};
 
 /// The text as it is recognized: `StreamText` chunks to be concatenated, with the stream id of the audio.
@@ -23,16 +23,18 @@ struct AudioStream<'m> {
 
 /// The audio streams being received, by stream id.
 pub struct AudioStreams<'m> {
-    stt: &'m STT,
+    stt: &'m Stt,
     streams: HashMap<String, AudioStream<'m>>,
 }
 
 impl<'m> AudioStreams<'m> {
-    pub fn new(stt: &'m STT) -> Self {
+    pub fn new(stt: &'m Stt) -> Self {
         Self { stt, streams: HashMap::new() }
     }
 
     /// Transcribes a chunk of audio, publishing the recognized text. After an error the stream is dropped.
+    // the state of a transcription is not `Send`: the module has only the main task, which never changes thread
+    #[allow(clippy::future_not_send)]
     pub async fn manage_chunk(&mut self, module: &mut AlfredModule, message: &Message) -> Result<(), Box<dyn Error>> {
         let id = &message.stream_id;
         let mut stream = if let Some(stream) = self.streams.remove(id) {
@@ -68,6 +70,7 @@ impl<'m> AudioStreams<'m> {
 }
 
 impl AudioStream<'_> {
+    #[allow(clippy::future_not_send)]
     async fn manage_chunk(&mut self, module: &mut AlfredModule, message: &Message) -> Result<(), Box<dyn Error>> {
         let id = &message.stream_id;
         if message.sequence != self.next_audio_sequence {

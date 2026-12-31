@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
@@ -9,13 +9,13 @@ use flate2::read::GzDecoder;
 use super::stream::{new_session, SpeechStream};
 use tinyasr::{lid, Files, Models, Transcription, Word, DEFAULT_BEAM, SAMPLE_RATE};
 
-pub struct STT {
+pub struct Stt {
     models: Models,
     lid: Option<lid::Model>,
     language: Option<String>,
 }
 
-impl STT {
+impl Stt {
     /// Loads the models. `lid_model` is needed only to detect the language, if `language` is `None`.
     pub fn new(stt_model: &Path, vad_model: &Path, lid_model: Option<&Path>, language: Option<String>, threads: usize)
         -> Result<Self, Box<dyn Error>> {
@@ -78,13 +78,11 @@ fn load_lid(path: &Path, vad: &[u8], threads: usize) -> Result<lid::Model, Box<d
 /// Reads a model file, decompressing it if it is a `.gz`.
 fn read_model(path: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
     let to_error = |err| format!("Unable to read the model {}: {err} (see models/README.md)", path.display());
-    let mut file = File::open(path).map_err(to_error)?;
-    let mut bytes = Vec::new();
-    if path.extension() == Some(OsStr::new("gz")) {
-        GzDecoder::new(file).read_to_end(&mut bytes).map_err(to_error)?;
-    } else {
-        file.read_to_end(&mut bytes).map_err(to_error)?;
+    if path.extension() != Some(OsStr::new("gz")) {
+        return Ok(fs::read(path).map_err(to_error)?);
     }
+    let mut bytes = Vec::new();
+    GzDecoder::new(File::open(path).map_err(to_error)?).read_to_end(&mut bytes).map_err(to_error)?;
     Ok(bytes)
 }
 
@@ -104,8 +102,8 @@ fn read_audio(filename: &str) -> Result<Vec<f32>, Box<dyn Error>> {
 }
 
 fn to_samples(bytes: &[u8]) -> Vec<f32> {
-    bytes.chunks_exact(size_of::<f32>())
-        .filter_map(|chunk| chunk.try_into().ok().map(f32::from_le_bytes))
+    bytes.as_chunks::<{ size_of::<f32>() }>().0.iter()
+        .map(|sample| f32::from_le_bytes(*sample))
         .collect()
 }
 

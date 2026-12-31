@@ -1,10 +1,10 @@
 use std::error::Error;
 use tinyasr::{Event, Options, Session};
-use super::stt::{append_words, STT};
+use super::stt::{append_words, Stt};
 
 /// Transcription of an audio received a chunk at a time.
 pub struct SpeechStream<'m> {
-    stt: &'m STT,
+    stt: &'m Stt,
     /// `None` if the language has to be detected: it takes the whole audio, so nothing is transcribed until the end.
     session: Option<Session<'m>>,
     /// Audio waiting for the detection of the language.
@@ -13,7 +13,7 @@ pub struct SpeechStream<'m> {
 }
 
 impl<'m> SpeechStream<'m> {
-    pub(super) fn new(stt: &'m STT, session: Option<Session<'m>>) -> Self {
+    pub(super) const fn new(stt: &'m Stt, session: Option<Session<'m>>) -> Self {
         Self { stt, session, samples: Vec::new(), text: String::new() }
     }
 
@@ -61,12 +61,12 @@ fn append_events(text: &mut String, events: Vec<Event>) {
 }
 
 fn pcm_to_samples(pcm: &[u8]) -> Result<Vec<f32>, Box<dyn Error>> {
-    if pcm.len() % size_of::<i16>() != 0 {
+    let (samples, rest) = pcm.as_chunks::<{ size_of::<i16>() }>();
+    if !rest.is_empty() {
         return Err(format!("Invalid audio chunk of {} bytes: 16 bit samples expected", pcm.len()).into());
     }
-    Ok(pcm.chunks_exact(size_of::<i16>())
-        .filter_map(|sample| sample.try_into().ok().map(i16::from_le_bytes))
-        .map(|sample| f32::from(sample) / 32_768.0)
+    Ok(samples.iter()
+        .map(|sample| f32::from(i16::from_le_bytes(*sample)) / 32_768.0)
         .collect())
 }
 
@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn pcm_is_16_bit_little_endian() {
-        let pcm: Vec<u8> = [0_i16, 16_384, i16::MIN].iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        let pcm: Vec<u8> = [0_i16, 0x4000, i16::MIN].iter().flat_map(|sample| sample.to_le_bytes()).collect();
         assert_eq!(pcm_to_samples(&pcm).expect("valid pcm"), [0.0, 0.5, -1.0]);
         assert_eq!(pcm_to_samples(&[]).expect("valid pcm"), [] as [f32; 0]);
         assert!(pcm_to_samples(&[1, 2, 3]).is_err());
