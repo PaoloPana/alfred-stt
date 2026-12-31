@@ -78,7 +78,7 @@ mod tests {
     fn pcm_is_16_bit_little_endian() {
         let pcm: Vec<u8> = [0_i16, 16_384, i16::MIN].iter().flat_map(|sample| sample.to_le_bytes()).collect();
         assert_eq!(pcm_to_samples(&pcm).expect("valid pcm"), [0.0, 0.5, -1.0]);
-        assert!(pcm_to_samples(&[]).expect("valid pcm").is_empty());
+        assert_eq!(pcm_to_samples(&[]).expect("valid pcm"), [] as [f32; 0]);
         assert!(pcm_to_samples(&[1, 2, 3]).is_err());
     }
 }
